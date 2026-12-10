@@ -233,4 +233,76 @@ q('#import').onclick=()=>q('#file').click();q('#file').onchange=async e=>{const 
  if(state.d.offres.length&&!confirm('Cet import remplace les données actuelles. Exporte une copie avant si tu veux les conserver. Continuer ?'))return;
  await mutate('/tracker',d,'PUT','Suivi importé.')}catch(e){notice(e.message)}};
 q('#export').onclick=()=>{if(!state.d)return;const b=new Blob([JSON.stringify(state.d,null,2)+'\n'],{type:'application/json'});const u=URL.createObjectURL(b),a=el('a');a.href=u;a.download='suivi_candidatures.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),5000)};
-load();setInterval(()=>{if(!document.hidden&&!q('#modal').open)load(true)},20000);
+const dotLabels={
+ recherche:'Recherche en cours',preparation:'Préparation en cours',formulaire:'Formulaire en cours',
+ attente:'En attente',termine:'Travail terminé',pause:'En pause'
+};
+const activeDot=new Set(['recherche','preparation','formulaire']);
+let feedBusy=false,taskBusy=false,lastDot=null,lastDrawnDot='',lastDrawnTasks=null,taskRows=[],taskVersion=0;
+function showDot(){
+ const s=lastDot, n=q('#dot-activity');
+ const stamp=Date.parse(s?.updated_at);
+ const stale=activeDot.has(s?.etat)&&(!Number.isFinite(stamp)||Date.now()-stamp>30*60*1000);
+ const upcoming=Date.parse(s?.reprise_le)>Date.now();
+ const signature=JSON.stringify([s,stale,upcoming]);if(signature===lastDrawnDot)return;
+ lastDrawnDot=signature;
+ if(!s||!dotLabels[s.etat]){n.replaceChildren(el('p','dot-message','Aucune mise à jour pour le moment.'));return}
+ const live=activeDot.has(s.etat)&&!stale;
+ const badge=el('span','dot-badge'+(live?' dot-live':s.etat==='attente'?' dot-awaiting':''),
+  stale?'Activité non confirmée':dotLabels[s.etat]);
+ const meta=el('p','subtle dot-meta',Number.isFinite(stamp)?'Mis à jour le '+fmt(s.updated_at):'');
+ n.replaceChildren(badge,el('p','dot-message',(stale?'Dernière activité signalée : ':'')+s.message),meta);
+ if(upcoming)n.append(el('p','subtle dot-meta','Reprise prévue le '+fmt(s.reprise_le)));
+}
+async function dotFeed(path,opts){
+ const r=await fetch('/ui/'+path,{cache:'no-store',...opts});
+ if(!r.ok)throw Error('Mise à jour indisponible.');
+ return r.json();
+}
+function renderDotTasks(){
+ const signature=JSON.stringify(taskRows);if(lastDrawnTasks===signature)return;
+ lastDrawnTasks=signature;
+ const open=taskRows.filter(t=>!t.done),done=taskRows.filter(t=>t.done);
+ const count=q('#dot-task-count'), list=q('#dot-tasks'), doneList=q('#dot-completed-list');
+ count.textContent=open.length?open.length+' '+(open.length===1?'action en attente':'actions en attente'):'Aucune action en attente.';
+ list.replaceChildren(...open.map(t=>taskRow(t,false)));
+ doneList.replaceChildren(...done.map(t=>taskRow(t,true)));
+ q('#dot-tasks-done').hidden=!done.length;
+}
+function taskRow(task,done){
+ const item=el('li','dot-task');
+ const copy=el('div','dot-task-copy');copy.append(el('h3','',task.title),el('p','',task.instruction));
+ const a=link('Ouvrir le lien',task.url);
+ if(a){const u=new URL(a.href);if(u.protocol==='https:'&&!u.username&&!u.password)copy.append(a);}
+ if(task.offre_id&&arr(state.d?.offres).some(o=>o.id===task.offre_id)){
+  const dossier=el('button','quiet dot-dossier','Voir le dossier');
+  dossier.type='button';dossier.onclick=()=>openOffer(task.offre_id);copy.append(dossier);
+ }
+ const btn=el('button',done?'quiet':'primary',done?'Rouvrir':'Fait');
+ btn.type='button';btn.setAttribute('aria-label',(done?'Rouvrir : ':'Marquer comme fait : ')+task.title);
+ btn.onclick=async()=>{
+  if(taskBusy)return;taskBusy=true;taskVersion++;btn.disabled=true;
+  const error=q('#dot-task-error');error.hidden=true;
+  try{
+   const updated=await dotFeed('dot-tasks/'+encodeURIComponent(task.id),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({done:!done})});
+   taskRows=taskRows.map(t=>t.id===updated.id?updated:t);renderDotTasks();
+  }catch(e){error.textContent='Impossible de mettre cette action à jour. Réessaie.';error.hidden=false}
+  finally{taskVersion++;taskBusy=false;btn.disabled=false}
+ };
+ item.append(copy,btn);return item;
+}
+async function refreshDot(){
+ if(feedBusy||document.hidden)return;feedBusy=true;const observedVersion=taskVersion;
+ try{
+  const [s,t]=await Promise.allSettled([dotFeed('dot-status'),dotFeed('dot-tasks')]);
+  if(s.status==='fulfilled'){lastDot=s.value;}showDot();
+  if(t.status==='fulfilled'&&!taskBusy&&taskVersion===observedVersion){
+   taskRows=arr(t.value);renderDotTasks();
+  }
+ }finally{feedBusy=false}
+}
+q('#reload').addEventListener('click',refreshDot);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshDot()});
+load().then(refreshDot);
+setInterval(refreshDot,10000);
+setInterval(()=>{if(!document.hidden&&!q('#modal').open)load(true)},20000);

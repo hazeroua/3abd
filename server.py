@@ -6,12 +6,14 @@ from pathlib import Path
 from time import monotonic
 from wsgiref.simple_server import make_server, WSGIServer, WSGIRequestHandler
 from socketserver import ThreadingMixIn
-from urllib.parse import quote, unquote
+from urllib.parse import quote, unquote, urlsplit
 ROOT=Path(__file__).parent
 KEYS=('offres','contacts','messages','documents','journal')
 LIMIT=5*1024*1024
 CV_LIMIT=3*1024*1024
 CV_TOTAL_LIMIT=64*1024*1024
+DOT_STATES=frozenset(('recherche','preparation','formulaire','attente','termine','pause'))
+TASK_ID=re.compile(r'[A-Za-z0-9._-]{1,140}')
 def now(): return datetime.now(timezone.utc).isoformat(timespec='seconds')
 def jsontext(d): return json.dumps(d,ensure_ascii=False,allow_nan=False)
 def initial(): return dict(schema_version='1.0',mis_a_jour_le=None,_historique_app=[],cvs=[],envois_cv=[],**{k:[] for k in KEYS})
@@ -51,6 +53,8 @@ def make_app(db,password,token,user='owner'):
         cx.execute('PRAGMA journal_mode=WAL')
         cx.execute('CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL, rev INTEGER NOT NULL)')
         cx.execute('CREATE TABLE IF NOT EXISTS cv_pdf (sha TEXT PRIMARY KEY, data BLOB NOT NULL)')
+        cx.execute('CREATE TABLE IF NOT EXISTS dot_status (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL)')
+        cx.execute('CREATE TABLE IF NOT EXISTS dot_tasks (id TEXT PRIMARY KEY, body TEXT NOT NULL)')
         cx.execute('INSERT OR IGNORE INTO state VALUES (1,?,0)',(jsontext(initial()),))
     basic='Basic '+base64.b64encode(f'{user}:{password}'.encode()).decode()
     bearer='Bearer '+token
@@ -90,6 +94,79 @@ def make_app(db,password,token,user='owner'):
                 raise Problem('404 Not Found','Page introuvable.')
             route=path.removeprefix('/api/v1') if public_api else path.removeprefix('/ui')
             parts=route.strip('/').split('/')
+            # This lightweight feed does not change the tracker revision or its drafts.
+            if parts[0] in ('dot-status','dot-tasks'):
+                is_status=parts[0]=='dot-status'
+                if len(parts)>2 or (is_status and len(parts)!=1):
+                    raise Problem('404 Not Found','Ressource inconnue.')
+                ident=parts[1] if len(parts)==2 else None
+                if ident is not None and not TASK_ID.fullmatch(ident):
+                    raise Problem('404 Not Found','Ressource inconnue.')
+                if method=='GET' and ident is None:
+                    with connect() as cx:
+                        if is_status:
+                            row=cx.execute('SELECT body FROM dot_status WHERE id=1').fetchone()
+                            result=json.loads(row[0]) if row else None
+                        else:
+                            result=[json.loads(row[0]) for row in cx.execute('SELECT body FROM dot_tasks ORDER BY rowid DESC')]
+                    return out('200 OK',result)
+                if method!='PUT' or (not is_status and ident is None) or (ui and is_status):
+                    raise Problem('405 Method Not Allowed','Méthode non autorisée.')
+                if ui:
+                    origin=e.get('HTTP_ORIGIN','')
+                    host=os.getenv('TRACKER_ORIGIN','').rstrip('/') or e.get('wsgi.url_scheme','http')+'://'+e.get('HTTP_HOST','')
+                    if origin!=host:raise Problem('403 Forbidden','Origine non autorisée.')
+                if e.get('CONTENT_TYPE','').split(';')[0].strip().lower()!='application/json':
+                    raise Problem('415 Unsupported Media Type','application/json requis.')
+                n=int(e.get('CONTENT_LENGTH') or '0')
+                if not 1<=n<=8192:raise Problem('413 Content Too Large','Requête trop volumineuse ou vide.')
+                data=json.loads(e['wsgi.input'].read(n))
+                if not isinstance(data,dict):raise ValueError('Objet JSON attendu.')
+                stamp=now()
+                if is_status:
+                    status=cv_text(data,'etat',30)
+                    if status not in DOT_STATES:raise Problem('400 Bad Request','État inconnu.')
+                    resume=cv_text(data,'reprise_le',40,False)
+                    if resume:
+                        if 'T' not in resume:raise Problem('400 Bad Request','Date de reprise invalide.')
+                        date=datetime.fromisoformat(resume.replace('Z','+00:00'))
+                        if date.utcoffset() is None:raise Problem('400 Bad Request','Date de reprise sans fuseau.')
+                        resume=date.astimezone(timezone.utc).isoformat(timespec='seconds')
+                    result=dict(etat=status,message=cv_text(data,'message',400),reprise_le=resume or None,updated_at=stamp)
+                    with connect() as cx:
+                        cx.execute('INSERT INTO dot_status VALUES (1,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body',(jsontext(result),))
+                else:
+                    if ('done' in data and type(data['done']) is not bool) or (ui and set(data)!={'done'}):
+                        raise Problem('400 Bad Request','État de tâche invalide.')
+                    with connect() as cx:
+                        cx.execute('BEGIN IMMEDIATE')
+                        row=cx.execute('SELECT body FROM dot_tasks WHERE id=?',(ident,)).fetchone()
+                        previous=json.loads(row[0]) if row else {}
+                        if ui and not previous:raise Problem('404 Not Found','Tâche introuvable.')
+                        if ui:
+                            result={**previous,'done':data['done'],'updated_at':stamp}
+                        else:
+                            url=cv_text(data,'url',700,False)
+                            if url:
+                                u=urlsplit(url)
+                                if u.scheme!='https' or not u.hostname or u.username is not None or any(c.isspace() or ord(c)<32 for c in url):
+                                    raise Problem('400 Bad Request','Lien HTTPS invalide.')
+                            offer=cv_text(data,'offre_id',140,False)
+                            if offer and not TASK_ID.fullmatch(offer):raise Problem('400 Bad Request','Identifiant d’offre invalide.')
+                            if offer:
+                                tracker=json.loads(cx.execute('SELECT body FROM state WHERE id=1').fetchone()[0])
+                                if not any(o['id']==offer for o in tracker['offres']):
+                                    raise Problem('404 Not Found','Offre introuvable.')
+                            if not previous and cx.execute('SELECT COUNT(*) FROM dot_tasks').fetchone()[0]>=250:
+                                raise Problem('409 Conflict','Limite de 250 tâches atteinte.')
+                            result=dict(id=ident,title=cv_text(data,'title',120),instruction=cv_text(data,'instruction',500),
+                                offre_id=offer or None,url=url or None,done=data.get('done',previous.get('done',False)),updated_at=stamp)
+                        if result['done']:
+                            result['done_at']=previous.get('done_at') or stamp
+                        else:
+                            result['done_at']=None
+                        cx.execute('INSERT INTO dot_tasks VALUES (?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body',(ident,jsontext(result)))
+                return out('200 OK',result)
             if parts[0] not in ('tracker','cvs','envois_cv') and parts[0] not in KEYS:raise Problem('404 Not Found','Ressource inconnue.')
             if (len(parts)>2 and not (len(parts)==3 and parts[0]=='cvs' and parts[2]=='pdf')) or (parts[0]=='tracker' and len(parts)!=1):raise Problem('404 Not Found','Ressource inconnue.')
             key=parts[0]; ident=unquote(parts[1]) if len(parts)>1 else None

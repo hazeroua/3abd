@@ -44,3 +44,26 @@ Les versions sont regroupées par famille et les PDF identiques (SHA-256) ne son
 ## Fiche pour l’appel
 
 Chaque offre peut contenir un objet `fiche_appel` : `resume`, `missions`, `profil`, `pitch`, `questions`, `source_url` et, si une source a été vérifiée, `verifie_le`. La fiche est éditable dans le dossier et par `PATCH /api/v1/offres/{id}`.
+
+## Activité de Dot et actions à faire
+
+Le tableau affiche le dernier état réellement signalé par Dot, son heure, une
+reprise éventuelle et les actions à la charge du propriétaire. La page actualise
+ces deux panneaux séparément, sans remplacer un formulaire d'édition ouvert.
+Après 30 minutes sans mise à jour, les états actifs ne sont plus affichés comme
+confirmés. Ces données restent privées et sont conservées lors des imports du
+suivi. Les opérations sur les panneaux ne changent pas la révision du suivi.
+
+Avec le jeton API :
+
+- `GET /api/v1/dot-status` renvoie le dernier état (ou `null`).
+- `PUT /api/v1/dot-status` : `{"etat":"formulaire","message":"Je remplis le formulaire Mistertemp’.","reprise_le":"2026-12-11T10:00:00+01:00"}`. États : `recherche`, `preparation`, `formulaire`, `attente`, `termine`, `pause`. `reprise_le` est facultatif. Publier chaque transition significative et terminer un travail actif par un état d'attente, de pause ou de fin. Ne pas mettre de données sensibles dans les textes.
+- `GET /api/v1/dot-tasks` renvoie les tâches ouvertes et terminées.
+- `PUT /api/v1/dot-tasks/{id}` crée ou met à jour une tâche avec `title`,
+  `instruction`, éventuellement `offre_id` et un `url` HTTPS sûr, avec
+  `done` facultatif. Utiliser un identifiant stable pour éviter les doublons.
+  Si `done` est omis, la décision précédente du propriétaire est conservée.
+  L'interface permet de marquer une tâche comme faite ou de la rouvrir.
+
+Ces routes ne nécessitent pas `If-Match`. Les horaires sont normalisés en UTC
+côté serveur, et affichés dans le fuseau local du navigateur.
