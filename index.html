@@ -1,0 +1,12 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>Suivi des candidatures</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script></head><body>
+<header><div class="shell top"><div class="brand"><div class="symbol" aria-hidden="true">S</div><div><strong>Suivi des candidatures</strong><small>ESPACE PRIVÉ</small></div></div><div class="tools"><button id="import">Importer JSON</button><button id="export" class="quiet">Exporter</button><input id="file" type="file" accept=".json,application/json" hidden></div></div></header>
+<main class="shell"><div class="intro"><p class="eyebrow">TABLEAU DE BORD</p><h1>Mes candidatures</h1><p>Tes offres, tes dossiers et ce qui a réellement été envoyé.</p><div id="updated" class="subtle"></div></div>
+<div id="notice" role="status" hidden></div>
+<section id="stats" class="stats" aria-label="Résumé"></section>
+<div class="nav" role="group" aria-label="Vues"><button id="offres-tab" aria-pressed="true">Offres</button><button id="history-tab" aria-pressed="false">Historique des actions</button><button id="reload" class="refresh">Actualiser</button></div>
+<section id="offers-view"><div class="filters"><label><span>Rechercher</span><input id="search" type="search" placeholder="Entreprise ou poste"></label><label><span>Statut</span><select id="filter"><option value="">Tous les statuts</option><option value="envoyee">Envoyées</option><option value="brouillon">En préparation</option><option value="suivi">En cours de suivi</option><option value="piste">Pistes</option></select></label><button id="new" class="primary">Nouvelle offre</button></div>
+<div id="offers" class="offers" aria-live="polite"></div></section>
+<section id="history" hidden></section>
+</main>
+<dialog id="modal"><div class="modal-top"><strong>Dossier de candidature</strong><button id="close" type="button" class="quiet" aria-label="Fermer">Fermer</button></div><div id="detail"></div></dialog>
+</body></html>
