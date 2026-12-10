@@ -110,7 +110,8 @@ def make_app(db,password,token,user='owner'):
                         else:
                             result=[json.loads(row[0]) for row in cx.execute('SELECT body FROM dot_tasks ORDER BY rowid DESC')]
                     return out('200 OK',result)
-                if method!='PUT' or (not is_status and ident is None) or (ui and is_status):
+                create_owner_task=ui and not is_status and ident is None and method=='POST'
+                if not create_owner_task and (method!='PUT' or (not is_status and ident is None) or (ui and is_status)):
                     raise Problem('405 Method Not Allowed','Méthode non autorisée.')
                 if ui:
                     origin=e.get('HTTP_ORIGIN','')
@@ -136,22 +137,37 @@ def make_app(db,password,token,user='owner'):
                     with connect() as cx:
                         cx.execute('INSERT INTO dot_status VALUES (1,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body',(jsontext(result),))
                 else:
-                    if ('done' in data and type(data['done']) is not bool) or (ui and set(data)!={'done'}):
+                    completion=set(data)=={'done'}
+                    if 'done' in data and type(data['done']) is not bool:
                         raise Problem('400 Bad Request','État de tâche invalide.')
+                    if ui:
+                        expected={'title','instruction','offre_id'} if create_owner_task else {'title','instruction'}
+                        if not ((not create_owner_task and completion) or set(data)==expected):
+                            raise Problem('400 Bad Request','Vérifie les champs de l’action.')
+                        if create_owner_task: ident='owner-'+secrets.token_hex(12)
+                    elif ident.startswith('owner-'):
+                        raise Problem('403 Forbidden','Cette action appartient au propriétaire.')
                     with connect() as cx:
                         cx.execute('BEGIN IMMEDIATE')
                         row=cx.execute('SELECT body FROM dot_tasks WHERE id=?',(ident,)).fetchone()
                         previous=json.loads(row[0]) if row else {}
-                        if ui and not previous:raise Problem('404 Not Found','Tâche introuvable.')
-                        if ui:
-                            result={**previous,'done':data['done'],'updated_at':stamp}
+                        if ui and not create_owner_task and not previous:
+                            raise Problem('404 Not Found','Tâche introuvable.')
+                        if ui and not create_owner_task:
+                            if completion:
+                                result={**previous,'done':data['done'],'updated_at':stamp}
+                            else:
+                                if previous.get('auteur')!='owner':
+                                    raise Problem('403 Forbidden','Tu peux modifier uniquement les actions que tu as créées.')
+                                result={**previous,'title':cv_text(data,'title',120),
+                                    'instruction':cv_text(data,'instruction',500),'updated_at':stamp}
                         else:
                             url=cv_text(data,'url',700,False)
                             if url:
                                 u=urlsplit(url)
                                 if u.scheme!='https' or not u.hostname or u.username is not None or any(c.isspace() or ord(c)<32 for c in url):
                                     raise Problem('400 Bad Request','Lien HTTPS invalide.')
-                            offer=cv_text(data,'offre_id',140,False)
+                            offer=cv_text(data,'offre_id',140,create_owner_task)
                             if offer and not TASK_ID.fullmatch(offer):raise Problem('400 Bad Request','Identifiant d’offre invalide.')
                             if offer:
                                 tracker=json.loads(cx.execute('SELECT body FROM state WHERE id=1').fetchone()[0])
@@ -160,7 +176,8 @@ def make_app(db,password,token,user='owner'):
                             if not previous and cx.execute('SELECT COUNT(*) FROM dot_tasks').fetchone()[0]>=250:
                                 raise Problem('409 Conflict','Limite de 250 tâches atteinte.')
                             result=dict(id=ident,title=cv_text(data,'title',120),instruction=cv_text(data,'instruction',500),
-                                offre_id=offer or None,url=url or None,done=data.get('done',previous.get('done',False)),updated_at=stamp)
+                                offre_id=offer or None,url=url or None,done=data.get('done',previous.get('done',False)),
+                                updated_at=stamp,auteur=actor,created_at=previous.get('created_at',stamp))
                         if result['done']:
                             result['done_at']=previous.get('done_at') or stamp
                         else:

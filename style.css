@@ -24,3 +24,10 @@
 #dot-tasks-done{margin-top:.65rem;font-size:.87rem}
 #dot-tasks-done summary{cursor:pointer}
 @media(max-width:680px){.dot-board{grid-template-columns:1fr;gap:10px}.dot-panel{padding:.85rem 1rem}}
+.dossier-tasks{border:1px solid #dfe7df;border-radius:12px;padding:.8rem;margin:.75rem 0 1rem}
+.dossier-tasks h3{margin-top:0}
+.dossier-tasks>p{margin:.5rem 0}
+.dossier-tasks .dot-task-list{margin-top:.65rem}
+.dossier-completed:not([hidden]){margin-top:.6rem;font-size:.88rem}
+.dot-task-buttons{display:flex;flex-direction:column;align-items:stretch;gap:.22rem}
+.dot-task-copy>small{display:block;font-size:.75rem;margin:.2rem 0}

@@ -64,6 +64,11 @@ Avec le jeton API :
   `done` facultatif. Utiliser un identifiant stable pour éviter les doublons.
   Si `done` est omis, la décision précédente du propriétaire est conservée.
   L'interface permet de marquer une tâche comme faite ou de la rouvrir.
+  Le propriétaire peut aussi créer une action dans un dossier et en modifier le
+  titre ou la consigne. Toute nouvelle action du propriétaire est liée à une offre
+  existante et visible aussi dans la liste d'ensemble. Dans le dossier, « Consigner
+  une action passée » reste réservé au journal des démarches déjà effectuées.
+  Les actions créées depuis l'interface et celles de Dot affichent leur auteur.
 
 Ces routes ne nécessitent pas `If-Match`. Les horaires sont normalisés en UTC
 côté serveur, et affichés dans le fuseau local du navigateur.

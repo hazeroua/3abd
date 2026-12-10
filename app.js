@@ -61,6 +61,7 @@ function section(n,title){const s=el('section');s.append(el('h3','',title));n.ap
 function detailBlock(title,text){const d=el('details');d.append(el('summary','',title),el('pre','',text));return d}
 function openOffer(id){
  const o=state.d.offres.find(o=>o.id===id);if(!o)return;state.open=id;const d=q('#detail');d.replaceChildren(badge(o),el('h2','',o.entreprise),el('p','',o.poste));
+ offerTasks(d,o);
  offerBrief(d,o);
  const reason=section(d,'Pourquoi cette offre');reason.append(el('p','',o.pertinence||'Pas encore de résumé.'));
  if(o.salaire_affiche_eur_brut_annuel){const m=o.salaire_affiche_eur_brut_annuel;reason.append(el('p','subtle','Salaire affiché : '+[m.min,m.max].filter(Number.isFinite).map(n=>n.toLocaleString('fr-FR')+' €').join(' à ')+' brut/an'))}
@@ -79,7 +80,7 @@ function openOffer(id){
  const contacts=state.d.contacts.filter(x=>x.offre_id===id||arr(x.offres_ids).includes(id)||x.entreprise===o.entreprise);
  if(contacts.length){const cs=section(d,'Contacts');for(const x of contacts)cs.append(el('p','',[x.nom||x.nom_complet||x.id,x.fonction,x.email].filter(Boolean).join(' · ')))}
  const h=section(d,'Historique du dossier');const rows=journal(id);if(!rows.length)h.append(el('p','subtle','Aucune action enregistrée.'));for(const e of rows)h.append(actionRow(e));
- const p=section(d,'Gérer ce dossier');const row=el('div','row');const b=el('button','','Modifier l’offre');b.onclick=()=>editOffer(o);const j=el('button','','Ajouter une action');j.onclick=()=>editAction(o);row.append(b,j);p.append(row);showModal();
+ const p=section(d,'Gérer ce dossier');const row=el('div','row');const b=el('button','','Modifier l’offre');b.onclick=()=>editOffer(o);const j=el('button','','Consigner une action passée');j.onclick=()=>editAction(o);row.append(b,j);p.append(row);showModal();
 }
 const briefFields=[
  ['resume','Le poste en 30 secondes','textarea'],
@@ -256,8 +257,8 @@ function showDot(){
 }
 async function dotFeed(path,opts){
  const r=await fetch('/ui/'+path,{cache:'no-store',...opts});
- if(!r.ok)throw Error('Mise à jour indisponible.');
- return r.json();
+ const data=await r.json();if(!r.ok)throw Error(data?.error||'Mise à jour indisponible.');
+ return data;
 }
 function renderDotTasks(){
  const signature=JSON.stringify(taskRows);if(lastDrawnTasks===signature)return;
@@ -268,13 +269,56 @@ function renderDotTasks(){
  list.replaceChildren(...open.map(t=>taskRow(t,false)));
  doneList.replaceChildren(...done.map(t=>taskRow(t,true)));
  q('#dot-tasks-done').hidden=!done.length;
+ renderOfferTaskList();
 }
-function taskRow(task,done){
+function offerTasks(parent,offer){
+ const panel=section(parent,'Actions à faire sur ce dossier');panel.className='dossier-tasks';
+ const add=el('button','primary','Ajouter une action');add.type='button';add.onclick=()=>editOfferTask(offer);
+ const list=el('ul','dot-task-list');list.id='dossier-task-list';
+ const divide=el('details','dossier-completed');divide.id='dossier-tasks-done';divide.append(el('summary','','Actions terminées'));
+ const done=el('ul','dot-task-list');done.id='dossier-completed-list';divide.append(done);
+ const empty=el('p','subtle');empty.id='dossier-task-empty';
+ const error=el('p','subtle');error.id='dossier-task-error';error.setAttribute('role','status');error.hidden=true;
+ panel.append(add,empty,list,divide,error);renderOfferTaskList();refreshDot();
+}
+function renderOfferTaskList(){
+ const list=q('#dossier-task-list');if(!list||!state.open)return;
+ const related=taskRows.filter(t=>t.offre_id===state.open),done=related.filter(t=>t.done),open=related.filter(t=>!t.done);
+ const signature=JSON.stringify(related);if(list.dataset.signature===signature)return;list.dataset.signature=signature;
+ list.replaceChildren(...open.map(t=>taskRow(t,false,true)));
+ q('#dossier-completed-list').replaceChildren(...done.map(t=>taskRow(t,true,true)));
+ q('#dossier-tasks-done').hidden=!done.length;
+ q('#dossier-task-empty').textContent=open.length?'':'Aucune action en attente sur ce dossier.';
+}
+function editOfferTask(offer,task=null){
+ const d=q('#detail'), title=el('h2','',task?'Modifier une action':'Ajouter une action');
+ const fr=el('form','form-grid');
+ const [lt,t]=field('Titre','text',task?.title,true);t.required=true;t.maxLength=120;
+ const [ln,n]=field('Ce qu’il faut faire','textarea',task?.instruction,true);n.required=true;n.maxLength=500;
+ const row=el('div','row wide'), save=el('button','primary','Enregistrer'),cancel=el('button','quiet','Annuler');
+ cancel.type='button';cancel.onclick=()=>openOffer(offer.id);
+ const err=modalError();row.append(save,cancel);fr.append(lt,ln,row,err);
+ d.replaceChildren(title,el('p','subtle',offer.entreprise+' · '+offer.poste),fr);showModal();t.focus();
+ fr.onsubmit=async ev=>{
+  ev.preventDefault();if(taskBusy)return;
+  const data={title:t.value.trim(),instruction:n.value.trim()};
+  if(!data.title||!data.instruction){err.textContent='Renseigne un titre et ce qu’il faut faire.';return;}
+  if(!task)data.offre_id=offer.id;
+  taskBusy=true;taskVersion++;save.disabled=true;err.textContent='';
+  try{
+   const updated=await dotFeed(task?'dot-tasks/'+encodeURIComponent(task.id):'dot-tasks',{method:task?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+   taskRows=[updated,...taskRows.filter(x=>x.id!==updated.id)];renderDotTasks();
+   if(q('#modal').open&&d.contains(fr))openOffer(offer.id);
+  }catch(e){err.textContent=e.message||'Impossible d’enregistrer cette action.'}
+  finally{taskVersion++;taskBusy=false;save.disabled=false}
+ };
+}
+function taskRow(task,done,inDossier=false){
  const item=el('li','dot-task');
- const copy=el('div','dot-task-copy');copy.append(el('h3','',task.title),el('p','',task.instruction));
+ const copy=el('div','dot-task-copy');copy.append(el('h3','',task.title),el('p','',task.instruction),el('small','subtle',task.auteur==='owner'?'Ajoutée par toi':'Ajoutée par Dot'));
  const a=link('Ouvrir le lien',task.url);
  if(a){const u=new URL(a.href);if(u.protocol==='https:'&&!u.username&&!u.password)copy.append(a);}
- if(task.offre_id&&arr(state.d?.offres).some(o=>o.id===task.offre_id)){
+ if(!inDossier&&task.offre_id&&arr(state.d?.offres).some(o=>o.id===task.offre_id)){
   const dossier=el('button','quiet dot-dossier','Voir le dossier');
   dossier.type='button';dossier.onclick=()=>openOffer(task.offre_id);copy.append(dossier);
  }
@@ -282,14 +326,21 @@ function taskRow(task,done){
  btn.type='button';btn.setAttribute('aria-label',(done?'Rouvrir : ':'Marquer comme fait : ')+task.title);
  btn.onclick=async()=>{
   if(taskBusy)return;taskBusy=true;taskVersion++;btn.disabled=true;
-  const error=q('#dot-task-error');error.hidden=true;
+  const error=q(inDossier?'#dossier-task-error':'#dot-task-error');error.hidden=true;
   try{
    const updated=await dotFeed('dot-tasks/'+encodeURIComponent(task.id),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({done:!done})});
    taskRows=taskRows.map(t=>t.id===updated.id?updated:t);renderDotTasks();
   }catch(e){error.textContent='Impossible de mettre cette action à jour. Réessaie.';error.hidden=false}
   finally{taskVersion++;taskBusy=false;btn.disabled=false}
  };
- item.append(copy,btn);return item;
+ const actions=el('div','dot-task-buttons');actions.append(btn);
+ if(inDossier&&task.auteur==='owner'){
+  const edit=el('button','quiet','Modifier');edit.type='button';
+  edit.setAttribute('aria-label','Modifier : '+task.title);
+  edit.onclick=()=>{const offer=state.d?.offres.find(o=>o.id===task.offre_id);if(offer)editOfferTask(offer,task)};
+  actions.append(edit);
+ }
+ item.append(copy,actions);return item;
 }
 async function refreshDot(){
  if(feedBusy||document.hidden)return;feedBusy=true;const observedVersion=taskVersion;

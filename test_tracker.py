@@ -106,4 +106,36 @@ class TrackerTest(unittest.TestCase):
   self.assertTrue(done['done'])
   self.assertIsNotNone(done['done_at'])
   self.assertFalse(self.req('/ui/dot-tasks/pdf','PUT',self.basic,{'done':False})[2]['done'])
+ def test_owner_creates_and_edits_scoped_actions(self):
+  self.assertEqual(self.req('/api/v1/tracker','PUT',self.bearer,self.fixture,'"0"')[0],200)
+  path='/ui/dot-tasks'
+  data={'title':'Préparer l’entretien','instruction':'Rassembler les notes sur le poste.','offre_id':'ex'}
+  self.assertEqual(self.req(path,'POST',data=data)[0],401)
+  self.assertEqual(self.req(path,'POST',self.basic,data,origin='https://foreign.example')[0],403)
+  self.assertEqual(self.req(path,'POST',self.basic,{**data,'offre_id':'autre'})[0],404)
+  self.assertEqual(self.req(path,'POST',self.basic,{**data,'offre_id':''})[0],400)
+  self.assertEqual(self.req(path,'POST',self.basic,{**data,'instruction':'  '})[0],400)
+  self.assertEqual(self.req(path,'POST',self.basic,{**data,'auteur':'dot'})[0],400)
+  self.assertEqual(self.req('/api/v1/dot-tasks','POST',self.bearer,data)[0],405)
+  code,_,task=self.req(path,'POST',self.basic,data)
+  self.assertEqual((code,task['auteur'],task['offre_id'],task['done']),(200,'owner','ex',False))
+  self.assertRegex(task['id'],r'^owner-[0-9a-f]{24}$')
+  self.assertEqual(self.req('/api/v1/dot-tasks',auth=self.bearer)[2],[task])
+  ident=task['id']
+  self.assertEqual(self.req('/api/v1/dot-tasks/'+ident,'PUT',self.bearer,data)[0],403)
+  self.assertEqual(self.req(path+'/introuvable','PUT',self.basic,{'title':'X','instruction':'Y'})[0],404)
+  self.assertEqual(self.req(path+'/'+ident,'PUT',self.basic,{**data,'offre_id':'autre'})[0],400)
+  private={'title':'Appeler le recruteur','instruction':'Confirmer la date de l’appel.'}
+  self.assertEqual(self.req(path+'/'+ident,'PUT',self.basic,private,origin='https://foreign.example')[0],403)
+  self.assertTrue(self.req(path+'/'+ident,'PUT',self.basic,{'done':True})[2]['done'])
+  code,_,edited=self.req(path+'/'+ident,'PUT',self.basic,private)
+  self.assertEqual((code,edited['title'],edited['instruction'],edited['offre_id'],edited['done']),
+                   (200,private['title'],private['instruction'],'ex',True))
+  code,_,dot=self.req('/api/v1/dot-tasks/dot-action','PUT',self.bearer,data)
+  self.assertEqual((code,dot['auteur']),(200,'dot'))
+  self.assertEqual(self.req(path+'/dot-action','PUT',self.basic,private)[0],403)
+  self.assertTrue(self.req(path+'/dot-action','PUT',self.basic,{'done':True})[2]['done'])
+  self.app=make_app(self.db,P,T)
+  self.assertEqual(self.req('/api/v1/tracker',auth=self.bearer)[1]['ETag'],'"1"')
+  self.assertIn(edited,self.req(path,auth=self.basic)[2])
 if __name__=='__main__':unittest.main()
