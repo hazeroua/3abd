@@ -45,4 +45,34 @@ class TrackerTest(unittest.TestCase):
  def test_audit_cannot_be_forged_by_import(self):
   modified={**self.fixture,'_historique_app':[{'auteur':'imposteur'}]}
   self.assertEqual(self.req('/api/v1/tracker','PUT',self.bearer,modified,'"0"')[2]['_historique_app'][0]['auteur'],'dot')
+ def test_cv_library_exact_files_and_confirmed_send(self):
+  code,h,d=self.req('/api/v1/tracker','PUT',self.bearer,self.fixture,'"0"')
+  self.assertEqual(code,200)
+  pdf=b'%PDF-1.4\n%%EOF'
+  cv={'pdf_base64':base64.b64encode(pdf).decode(),'famille':'Backend','titre':'Exemple','description':'Java et Spring','nom_fichier':'CV exemple.pdf'}
+  code,h,d=self.req('/api/v1/cvs','POST',self.bearer,cv,h['ETag'])
+  self.assertEqual(code,200)
+  cv_id=d['cvs'][0]['id']; rev=h['ETag']
+  self.assertEqual(d['cvs'][0]['version'],1)
+  code,h,d=self.req('/api/v1/cvs','POST',self.bearer,{**cv,'famille':'Autre'},rev)
+  self.assertEqual((code,h['ETag'],h['X-CV-Duplicate'],len(d['cvs'])),(200,rev,'true',1))
+  self.assertEqual(self.req('/ui/cvs/'+cv_id+'/pdf',auth=self.basic)[2],pdf)
+  self.assertEqual(self.req('/ui/cvs/'+cv_id+'/pdf')[0],401)
+  self.assertEqual(self.req('/api/v1/cvs/'+cv_id+'/pdf',auth=self.basic)[0],401)
+  self.assertEqual(self.req('/ui/cvs/'+cv_id+'/pdf','PATCH',self.basic,{'description':'x'},rev)[0],405)
+  code,h,d=self.req('/api/v1/offres/ex','PATCH',self.bearer,{'cv_prepare_id':cv_id},rev)
+  self.assertEqual(code,200); self.assertFalse(d['envois_cv'])
+  sent={'offre_id':'ex','cv_id':cv_id,'date':'2024-01-03','canal':'Portail','preuve':'Réception confirmée'}
+  code,h,d=self.req('/api/v1/envois_cv','POST',self.bearer,sent,h['ETag'])
+  self.assertEqual(code,200)
+  self.assertEqual(d['envois_cv'][0]['cv_id'],cv_id)
+  self.assertEqual(d['_historique_app'][-1]['offre_id'],'ex')
+  code,h,d=self.req('/api/v1/envois_cv','POST',self.bearer,{**sent,'canal':'PORTAIL'},h['ETag'])
+  self.assertEqual((code,h['X-CV-Duplicate'],len(d['envois_cv'])),(200,'true',1))
+  code,h,d=self.req('/api/v1/cvs','POST',self.bearer,{**cv,'pdf_base64':base64.b64encode(pdf+b'\nversion2').decode()},h['ETag'])
+  self.assertEqual((code,d['cvs'][1]['version']),(200,2))
+  code,h,d=self.req('/ui/tracker','PUT',self.basic,{**self.fixture,'cvs':[],'envois_cv':[]},h['ETag'])
+  self.assertEqual((code,len(d['cvs']),len(d['envois_cv'])),(200,2,1))
+  self.app=make_app(self.db,P,T)
+  self.assertEqual(self.req('/api/v1/cvs/'+cv_id+'/pdf',auth=self.bearer)[2],pdf)
 if __name__=='__main__':unittest.main()

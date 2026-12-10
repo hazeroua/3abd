@@ -6,13 +6,15 @@ from pathlib import Path
 from time import monotonic
 from wsgiref.simple_server import make_server, WSGIServer, WSGIRequestHandler
 from socketserver import ThreadingMixIn
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 ROOT=Path(__file__).parent
 KEYS=('offres','contacts','messages','documents','journal')
 LIMIT=5*1024*1024
+CV_LIMIT=3*1024*1024
+CV_TOTAL_LIMIT=64*1024*1024
 def now(): return datetime.now(timezone.utc).isoformat(timespec='seconds')
 def jsontext(d): return json.dumps(d,ensure_ascii=False,allow_nan=False)
-def initial(): return dict(schema_version='1.0',mis_a_jour_le=None,_historique_app=[],**{k:[] for k in KEYS})
+def initial(): return dict(schema_version='1.0',mis_a_jour_le=None,_historique_app=[],cvs=[],envois_cv=[],**{k:[] for k in KEYS})
 def checked(d):
     if not isinstance(d,dict) or not isinstance(d.get('offres'),list):
         raise ValueError('Le JSON doit contenir une liste « offres ».')
@@ -29,6 +31,14 @@ def checked(d):
 class Problem(Exception):
     def __init__(self,status,reason): self.status,self.reason=status,reason
 
+def cv_text(obj, key, limit, required=True):
+    val=obj.get(key,'')
+    if not isinstance(val,str): raise ValueError(f'« {key} » doit être du texte.')
+    val=val.strip()
+    if len(val)>limit or (required and not val):
+        raise Problem('400 Bad Request',f'Vérifie le champ « {key} ».')
+    return val
+
 def make_app(db,password,token,user='owner'):
     if len(password)<16 or len(token)<32 or password==token:
         raise RuntimeError('TRACKER_PASSWORD (16+) et TRACKER_API_TOKEN (32+), distincts, sont obligatoires')
@@ -40,6 +50,7 @@ def make_app(db,password,token,user='owner'):
     with connect() as cx:
         cx.execute('PRAGMA journal_mode=WAL')
         cx.execute('CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL, rev INTEGER NOT NULL)')
+        cx.execute('CREATE TABLE IF NOT EXISTS cv_pdf (sha TEXT PRIMARY KEY, data BLOB NOT NULL)')
         cx.execute('INSERT OR IGNORE INTO state VALUES (1,?,0)',(jsontext(initial()),))
     basic='Basic '+base64.b64encode(f'{user}:{password}'.encode()).decode()
     bearer='Bearer '+token
@@ -79,16 +90,26 @@ def make_app(db,password,token,user='owner'):
                 raise Problem('404 Not Found','Page introuvable.')
             route=path.removeprefix('/api/v1') if public_api else path.removeprefix('/ui')
             parts=route.strip('/').split('/')
-            if parts[0]!='tracker' and parts[0] not in KEYS:raise Problem('404 Not Found','Ressource inconnue.')
-            if len(parts)>2 or (parts[0]=='tracker' and len(parts)!=1):raise Problem('404 Not Found','Ressource inconnue.')
-            key=parts[0]; ident=unquote(parts[1]) if len(parts)==2 else None
+            if parts[0] not in ('tracker','cvs','envois_cv') and parts[0] not in KEYS:raise Problem('404 Not Found','Ressource inconnue.')
+            if (len(parts)>2 and not (len(parts)==3 and parts[0]=='cvs' and parts[2]=='pdf')) or (parts[0]=='tracker' and len(parts)!=1):raise Problem('404 Not Found','Ressource inconnue.')
+            key=parts[0]; ident=unquote(parts[1]) if len(parts)>1 else None
             if method=='GET':
-                with connect() as cx: body,rev=cx.execute('SELECT body,rev FROM state WHERE id=1').fetchone()
+                with connect() as cx:
+                    body,rev=cx.execute('SELECT body,rev FROM state WHERE id=1').fetchone()
+                    if len(parts)==3:
+                        pdf=cx.execute('SELECT data FROM cv_pdf WHERE sha=?',(ident,)).fetchone()
+                        if pdf is None: raise Problem('404 Not Found','PDF introuvable.')
+                        cv=next((x for x in json.loads(body).get('cvs',[]) if x['id']==ident),None)
+                        if cv is None: raise Problem('404 Not Found','PDF introuvable.')
+                        nom=cv['nom_fichier'].replace(chr(92),'/').split('/')[-1]
+                        nom=nom if nom.lower().endswith('.pdf') else 'CV.pdf'
+                        disposition=f"attachment; filename=CV-{ident[:12]}.pdf; filename*=UTF-8''{quote(nom,safe='')}"
+                        return out('200 OK',pdf[0],'application/pdf',[('Content-Disposition',disposition)])
                 d=json.loads(body)
                 if key=='tracker': result=d
-                elif ident is None: result=d[key]
+                elif ident is None: result=d.get(key,[])
                 else:
-                    result=next((x for x in d[key] if x['id']==ident),None)
+                    result=next((x for x in d.get(key,[]) if x['id']==ident),None)
                     if result is None:raise Problem('404 Not Found','Élément introuvable.')
                 return out('200 OK',result,extras=[('ETag',f'"{rev}"')])
             if method not in ('PUT','POST','PATCH'):raise Problem('405 Method Not Allowed','Méthode non autorisée.')
@@ -110,8 +131,69 @@ def make_app(db,password,token,user='owner'):
                 if e.get('HTTP_IF_MATCH')!=f'"{rev}"':
                     raise Problem('409 Conflict','Le suivi a changé. Recharge avant de réessayer.')
                 d=json.loads(old); audit=d.get('_historique_app',[])
+                cvs=d.setdefault('cvs',[]); sends=d.setdefault('envois_cv',[])
                 if key=='tracker' and method=='PUT':
-                    d=checked(payload); action='Import du suivi JSON'; item=None
+                    d=checked(payload); d['cvs']=cvs; d['envois_cv']=sends
+                    action='Import du suivi JSON'; item=None
+                elif key=='cvs' and method=='POST' and ident is None:
+                    famille=cv_text(payload,'famille',100)
+                    titre=cv_text(payload,'titre',140)
+                    description=cv_text(payload,'description',1400)
+                    nom=cv_text(payload,'nom_fichier',180)
+                    encoded=payload.get('pdf_base64','')
+                    if not isinstance(encoded,str): raise ValueError('PDF attendu.')
+                    pdf=base64.b64decode(encoded,validate=True)
+                    if len(pdf)>CV_LIMIT:
+                        raise Problem('413 Content Too Large','PDF de 3 Mio maximum.')
+                    if not pdf.startswith(b'%PDF-') or b'%%EOF' not in pdf[-2048:]:
+                        raise Problem('400 Bad Request','Le fichier doit être un PDF.')
+                    item=hashlib.sha256(pdf).hexdigest()
+                    duplicate=next((c for c in cvs if c['id']==item),None)
+                    if duplicate:
+                        return out('200 OK',d,extras=[('ETag',f'"{rev}"'),('X-CV-Duplicate','true')])
+                    used=cx.execute('SELECT COALESCE(SUM(length(data)),0) FROM cv_pdf').fetchone()[0]
+                    if used+len(pdf)>CV_TOTAL_LIMIT:
+                        raise Problem('413 Content Too Large','Bibliothèque limitée à 64 Mio.')
+                    siblings=[c for c in cvs if c['famille'].casefold()==famille.casefold()]
+                    if siblings: famille=siblings[0]['famille']
+                    requested=payload.get('version')
+                    enabled_versions={c['version'] for c in siblings}
+                    if requested is not None and (type(requested)!=int or not 1<=requested<=9999):
+                        raise Problem('400 Bad Request','La version doit être un entier de 1 à 9999.')
+                    version=requested if requested is not None else max(enabled_versions,default=0)+1
+                    if version in enabled_versions:
+                        raise Problem('409 Conflict','Cette famille possède déjà cette version.')
+                    cx.execute('INSERT INTO cv_pdf(sha,data) VALUES (?,?)',(item,pdf))
+                    cvs.append(dict(id=item,famille=famille,titre=titre,description=description,
+                        nom_fichier=nom,version=version,date=now(),auteur=actor,octets=len(pdf)))
+                    action=f'CV ajouté : {titre} (V{version})'
+                elif key=='cvs' and method=='PATCH' and ident is not None and len(parts)==2:
+                    cv=next((c for c in cvs if c['id']==ident),None)
+                    if not cv: raise Problem('404 Not Found','CV introuvable.')
+                    for name,maxlen in [('titre',140),('description',1400)]:
+                        if name in payload: cv[name]=cv_text(payload,name,maxlen)
+                    action='Description du CV modifiée'; item=ident
+                elif key=='envois_cv' and method=='POST' and ident is None:
+                    offre_id=cv_text(payload,'offre_id',140)
+                    cv_id=cv_text(payload,'cv_id',64)
+                    canal=cv_text(payload,'canal',100)
+                    date=cv_text(payload,'date',40)
+                    try: sent=datetime.fromisoformat(date)
+                    except ValueError: raise Problem('400 Bad Request','Date d’envoi invalide.')
+                    if sent.date()>datetime.now(timezone.utc).date():
+                        raise Problem('400 Bad Request','Enregistre seulement un envoi déjà effectué.')
+                    date=sent.date().isoformat()
+                    preuve=cv_text(payload,'preuve',1200,False)
+                    offer=next((o for o in d['offres'] if o['id']==offre_id),None)
+                    cv=next((c for c in cvs if c['id']==cv_id),None)
+                    if offer is None or cv is None:
+                        raise Problem('404 Not Found','Offre ou version du CV introuvable.')
+                    item=hashlib.sha256(jsontext([offre_id,cv_id,canal.casefold(),date]).encode()).hexdigest()
+                    if any(x['id']==item for x in sends):
+                        return out('200 OK',d,extras=[('ETag',f'"{rev}"'),('X-CV-Duplicate','true')])
+                    sends.append(dict(id=item,offre_id=offre_id,cv_id=cv_id,canal=canal,date=date,
+                        preuve=preuve,entreprise=offer.get('entreprise'),poste=offer.get('poste'),auteur=actor))
+                    action=f"CV envoyé : {cv['titre']} (V{cv['version']})"
                 elif key in KEYS and (method,ident is None) in [('POST',True),('PATCH',False)]:
                     bucket=d[key]; item=ident or payload.get('id') or secrets.token_hex(8)
                     if not isinstance(item,str) or not re.fullmatch(r'[A-Za-z0-9._-]{1,140}',item):raise ValueError('Identifiant invalide.')
@@ -124,7 +206,11 @@ def make_app(db,password,token,user='owner'):
                         bucket[index]={**bucket[index],**payload,'id':item};action='Modification · '+key
                 else:raise Problem('405 Method Not Allowed','Utilise PUT pour importer, POST pour ajouter ou PATCH pour modifier.')
                 event={'date':now(),'auteur':actor,'action':action,'id_cible':item}
+                if key=='envois_cv': event.update(id_cible=offre_id,offre_id=offre_id,cv_id=cv_id,canal=canal)
                 if method=='PATCH' and key=='offres':
+                    if 'cv_prepare_id' in payload and payload['cv_prepare_id'] and not any(
+                        c['id']==payload['cv_prepare_id'] for c in cvs):
+                        raise Problem('404 Not Found','CV sélectionné introuvable.')
                     event['statut']=payload.get('statut_candidature')
                 d['_historique_app']=[*audit,event];d['mis_a_jour_le']=event['date']
                 dump=jsontext(d)

@@ -3,10 +3,10 @@
 <main class="shell"><div class="intro"><p class="eyebrow">TABLEAU DE BORD</p><h1>Mes candidatures</h1><p>Tes offres, tes dossiers et ce qui a réellement été envoyé.</p><div id="updated" class="subtle"></div></div>
 <div id="notice" role="status" hidden></div>
 <section id="stats" class="stats" aria-label="Résumé"></section>
-<div class="nav" role="group" aria-label="Vues"><button id="offres-tab" aria-pressed="true">Offres</button><button id="history-tab" aria-pressed="false">Historique des actions</button><button id="reload" class="refresh">Actualiser</button></div>
+<div class="nav" role="group" aria-label="Vues"><button id="offres-tab" aria-pressed="true">Offres</button><button id="cv-tab" aria-pressed="false">Bibliothèque de CV</button><button id="history-tab" aria-pressed="false">Historique des actions</button><button id="reload" class="refresh">Actualiser</button></div>
 <section id="offers-view"><div class="filters"><label><span>Rechercher</span><input id="search" type="search" placeholder="Entreprise ou poste"></label><label><span>Statut</span><select id="filter"><option value="">Tous les statuts</option><option value="envoyee">Envoyées</option><option value="brouillon">En préparation</option><option value="suivi">En cours de suivi</option><option value="piste">Pistes</option></select></label><button id="new" class="primary">Nouvelle offre</button></div>
 <div id="offers" class="offers" aria-live="polite"></div></section>
-<section id="history" hidden></section>
+<section id="cv-library" hidden></section><section id="history" hidden></section>
 </main>
 <dialog id="modal"><div class="modal-top"><strong>Dossier de candidature</strong><button id="close" type="button" class="quiet" aria-label="Fermer">Fermer</button></div><div id="detail"></div></dialog>
 </body></html>

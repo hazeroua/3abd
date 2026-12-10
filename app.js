@@ -23,7 +23,7 @@ function render(){
  for(const [text,n] of [['Offres suivies',offers.length],['En préparation',offers.filter(o=>group(o)==='brouillon').length],['Dépôts confirmés',offers.filter(o=>group(o)==='envoyee'||o.date_depot).length],['Actions consignées',state.d.journal.length+arr(state.d._historique_app).length]]){
   const card=el('div','stat');card.append(el('strong','',n),el('span','',text));stats.append(card)
  }
- renderOffers();renderHistory();
+ renderOffers();renderCVs();renderHistory();
 }
 function renderOffers(){
  if(!state.d)return;const node=q('#offers');node.replaceChildren();
@@ -34,6 +34,8 @@ function renderOffers(){
  if(!found.length){node.append(el('div','empty',state.d.offres.length?'Aucune offre ne correspond à ces filtres.':'Pas encore d’offre. Importe le JSON existant ou ajoute une première offre.'));return}
  for(const o of found){const c=el('article','card');c.append(badge(o),el('h2','',o.entreprise||'Entreprise non renseignée'),el('h3','',o.poste||'Poste non renseigné'));
  const m=[o.lieu,o.contrat,human(o.type_employeur)].filter(Boolean).join(' · ');if(m)c.append(el('p','meta',m));
+ const sent=arr(state.d.envois_cv).filter(x=>x.offre_id===o.id);
+ if(sent.length)c.append(el('p','meta',sent.length+' '+(sent.length===1?'CV envoyé':'envois de CV')));
  if(o.date_depot)c.append(el('p','meta','Dépôt confirmé le '+fmt(o.date_depot)));
  if(o.pertinence)c.append(el('p','',o.pertinence));
  const b=el('button','','Ouvrir le dossier');b.onclick=()=>openOffer(o.id);c.append(b);node.append(c)}
@@ -59,6 +61,7 @@ function section(n,title){const s=el('section');s.append(el('h3','',title));n.ap
 function detailBlock(title,text){const d=el('details');d.append(el('summary','',title),el('pre','',text));return d}
 function openOffer(id){
  const o=state.d.offres.find(o=>o.id===id);if(!o)return;state.open=id;const d=q('#detail');d.replaceChildren(badge(o),el('h2','',o.entreprise),el('p','',o.poste));
+ offerBrief(d,o);
  const reason=section(d,'Pourquoi cette offre');reason.append(el('p','',o.pertinence||'Pas encore de résumé.'));
  if(o.salaire_affiche_eur_brut_annuel){const m=o.salaire_affiche_eur_brut_annuel;reason.append(el('p','subtle','Salaire affiché : '+[m.min,m.max].filter(Number.isFinite).map(n=>n.toLocaleString('fr-FR')+' €').join(' à ')+' brut/an'))}
  if(o.prochaine_etape){const n=section(d,'Prochaine étape');n.append(el('p','',o.prochaine_etape))}
@@ -72,10 +75,42 @@ function openOffer(id){
  const ds=state.d.documents.filter(x=>x.offre_id===id||ids.has(x.id));
  if(!ds.length)docs.append(el('p','subtle','Aucun document enregistré.'));
  for(const x of ds)docs.append(el('p','',[x.nom_fichier||x.description,x.version?'V'+x.version:'',human(x.statut)].filter(Boolean).join(' · ')));
+ offerCVs(d,o);
  const contacts=state.d.contacts.filter(x=>x.offre_id===id||arr(x.offres_ids).includes(id)||x.entreprise===o.entreprise);
  if(contacts.length){const cs=section(d,'Contacts');for(const x of contacts)cs.append(el('p','',[x.nom||x.nom_complet||x.id,x.fonction,x.email].filter(Boolean).join(' · ')))}
  const h=section(d,'Historique du dossier');const rows=journal(id);if(!rows.length)h.append(el('p','subtle','Aucune action enregistrée.'));for(const e of rows)h.append(actionRow(e));
  const p=section(d,'Gérer ce dossier');const row=el('div','row');const b=el('button','','Modifier l’offre');b.onclick=()=>editOffer(o);const j=el('button','','Ajouter une action');j.onclick=()=>editAction(o);row.append(b,j);p.append(row);showModal();
+}
+const briefFields=[
+ ['resume','Le poste en 30 secondes','textarea'],
+ ['missions','Missions et stack','textarea'],
+ ['profil','Les expériences à mettre en avant','textarea'],
+ ['pitch','Mon pitch pour l’appel','textarea'],
+ ['questions','Questions à poser et points à confirmer','textarea'],
+ ['source_url','Lien source','url']
+];
+function offerBrief(parent,o){
+ const sec=section(parent,'Fiche pour l’appel');const brief=o.fiche_appel;
+ if(!brief?.resume)sec.append(el('p','subtle','Fiche pas encore préparée.'));
+ else{
+  for(const [key,label] of briefFields)if(key!=='source_url'&&brief[key]){
+   const area=el('div','cv-send');area.append(el('strong','',label),el('p','cv-description',brief[key]));sec.append(area);
+  }
+  const source=link('Ouvrir l’annonce source',brief.source_url);if(source)sec.append(source);
+  if(brief.verifie_le)sec.append(el('p','subtle','Source consultée : '+fmt(brief.verifie_le)));
+ }
+ const b=el('button','quiet',brief?.resume?'Modifier la fiche':'Préparer la fiche');b.onclick=()=>editBrief(o);sec.append(b);
+}
+function editBrief(o){
+ const d=q('#detail');d.replaceChildren(el('h2','','Fiche pour l’appel'));const form=el('form','form-grid');
+ const brief=o.fiche_appel||{},inputs={};
+ for(const [key,label,type] of briefFields){const [l,v]=field(label,type,brief[key]||'',true);v.maxLength=2200;inputs[key]=v;form.append(l)}
+ inputs.resume.required=true;
+ const b=el('button','primary wide','Enregistrer la fiche');form.append(b,modalError());d.append(form);
+ form.onsubmit=async ev=>{ev.preventDefault();b.disabled=true;const data=Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.value.trim()]));
+ if(data.source_url===brief.source_url&&brief.verifie_le)data.verifie_le=brief.verifie_le;
+ if(await mutate('/offres/'+encodeURIComponent(o.id),{fiche_appel:data},'PATCH','Fiche enregistrée.'))openOffer(o.id);else b.disabled=false;
+ };showModal();
 }
 function showModal(){if(!q('#modal').open)q('#modal').showModal();q('#modal').scrollTop=0}
 function field(name,type,value='',wide=false){
@@ -102,8 +137,96 @@ function editAction(o){
  fr.append(l,lc,ls,le,lu,save,err);d.append(fr);fr.onsubmit=async ev=>{ev.preventDefault();save.disabled=true;const data={offre_id:o.id,type:t.value.trim(),date:new Date().toISOString(),canal:c.value.trim(),statut:s.value.trim(),etapes:e.value.split('\n').map(x=>x.trim()).filter(Boolean),url:u.value.trim()||null,auteur:'owner'};
  if(await mutate('/journal',data,'POST','Action enregistrée.'))openOffer(o.id);else save.disabled=false};showModal();
 }
-function tab(name){state.tab=name;q('#offres-tab').setAttribute('aria-pressed',String(name==='offers'));q('#history-tab').setAttribute('aria-pressed',String(name==='history'));q('#offers-view').hidden=name!=='offers';q('#history').hidden=name!=='history'}
-q('#offres-tab').onclick=()=>tab('offers');q('#history-tab').onclick=()=>tab('history');q('#reload').onclick=()=>load();q('#search').oninput=renderOffers;q('#filter').onchange=renderOffers;q('#new').onclick=()=>state.d&&editOffer();q('#close').onclick=()=>q('#modal').close();q('#modal').onclose=()=>{state.open=null};
+const cvName=c=>c?c.titre+' · V'+c.version:'CV non identifié';
+function cvLink(cv){
+ const a=el('a','','Télécharger le PDF');a.href='/ui/cvs/'+encodeURIComponent(cv.id)+'/pdf';a.download=cv.nom_fichier;return a;
+}
+function renderCVs(){
+ const zone=q('#cv-library');zone.replaceChildren();
+ const header=el('div','cv-heading');const text=el('div');text.append(el('h2','','Bibliothèque de CV'),el('p','subtle','Un seul PDF par version. Les envois sont liés au fichier exact.'));
+ const add=el('button','primary','Ajouter une version');add.onclick=()=>editCV();header.append(text,add);zone.append(header);
+ const cvs=arr(state.d.cvs),sends=arr(state.d.envois_cv),families=new Map();
+ for(const cv of cvs){if(!families.has(cv.famille))families.set(cv.famille,[]);families.get(cv.famille).push(cv)}
+ if(!families.size){zone.append(el('p','empty','Aucun CV. Ajoute un PDF pour créer la première version.'));return}
+ for(const [family,versions] of [...families.entries()].sort((a,b)=>a[0].localeCompare(b[0],'fr'))){
+  const block=el('section','cv-family');block.append(el('h3','',family));
+  for(const cv of versions.sort((a,b)=>b.version-a.version)){
+   const card=el('article','card cv-card');const related=sends.filter(r=>r.cv_id===cv.id);
+   card.append(el('span','badge '+(related.length?'envoyee':'piste'),related.length?related.length+' '+(related.length===1?'envoi confirmé':'envois confirmés'):'Prêt · aucun envoi'),el('h3','',cvName(cv)),el('p','cv-description',cv.description),el('p','subtle',cv.nom_fichier));
+   const b=el('button','quiet','Modifier la description');b.onclick=()=>editCV(cv);const row=el('div','row');row.append(cvLink(cv),b);card.append(row);
+   for(const r of related.sort((a,b)=>String(b.date).localeCompare(a.date))){
+    const line=el('div','cv-send');line.append(el('strong','',[r.entreprise,r.poste].filter(Boolean).join(' · ')||'Offre'),el('small','subtle',[fmt(r.date),r.canal,r.auteur==='dot'?'Dot':'Toi'].filter(Boolean).join(' · ')));
+    if(r.preuve)line.append(el('p','subtle',r.preuve));
+    if(state.d.offres.some(o=>o.id===r.offre_id)){const l=el('button','quiet','Voir le dossier');l.onclick=()=>openOffer(r.offre_id);line.append(l)}
+    card.append(line);
+   }
+   block.append(card);
+  }
+  zone.append(block);
+ }
+}
+function offerCVs(parent,o){
+ const cvsec=section(parent,'CV de cette offre');const cvs=arr(state.d.cvs),sends=arr(state.d.envois_cv).filter(e=>e.offre_id===o.id);
+ if(!cvs.length)cvsec.append(el('p','subtle','Aucune version disponible dans la bibliothèque.'));
+ const ready=cvs.find(c=>c.id===o.cv_prepare_id);
+ if(ready){const a=el('p','','CV préparé : '+cvName(ready)+' · ');a.append(cvLink(ready));cvsec.append(a)}
+ if(!sends.length)cvsec.append(el('p','subtle','Aucun envoi de CV enregistré.'));
+ for(const e of sends.sort((a,b)=>String(b.date).localeCompare(a.date))){
+  const cv=cvs.find(c=>c.id===e.cv_id);const p=el('p','','Envoyé : '+cvName(cv)+' · '+fmt(e.date)+' · '+e.canal);
+  if(cv)p.append(' · ',cvLink(cv));cvsec.append(p);
+ }
+ const row=el('div','row');
+ if(cvs.length){const a=el('button','quiet','Choisir un CV existant');a.onclick=()=>offerCVForm(o,false);const b=el('button','quiet','Consigner un envoi déjà fait');b.onclick=()=>offerCVForm(o,true);row.append(a,b)}
+ const add=el('button','quiet','Ajouter un nouveau CV');add.onclick=()=>editCV(null,o);row.append(add);cvsec.append(row);
+}
+function pickCV(label,chosen){
+ const [l,v]=field(label,'select','',true);const blank=el('option','','Sélectionner un CV');blank.value='';v.append(blank);v.required=true;
+ for(const cv of [...arr(state.d.cvs)].sort((a,b)=>a.famille.localeCompare(b.famille)||b.version-a.version)){
+  const opt=el('option','',cv.famille+' · '+cvName(cv));opt.value=cv.id;v.append(opt)
+ }v.value=chosen||'';return[l,v];
+}
+function modalError(){const n=el('p','wide');n.id='modal-error';n.setAttribute('role','alert');return n}
+function editCV(cv=null,o=null){
+ const d=q('#detail');d.replaceChildren(el('h2','',cv?'Modifier la description':'Ajouter une version de CV'));
+ const fr=el('form','form-grid');
+ const [lf,f]=field('Famille de CV','text',cv?.famille,true);
+ const [ln,n]=field('Titre de cette version','text',cv?.titre,true);
+ const [ld,desc]=field('Description : profil ciblé, points forts et ce qui distingue cette version','textarea',cv?.description,true);
+ f.required=n.required=desc.required=true; f.maxLength=100;n.maxLength=140;desc.maxLength=1400;
+ if(!cv){
+  const families=el('datalist');families.id='cv-families';for(const family of new Set(arr(state.d.cvs).map(x=>x.famille))){const opt=el('option');opt.value=family;families.append(opt)} f.setAttribute('list',families.id);fr.append(families,lf)
+ }
+ const [lp,pdf]=field('PDF (3 Mio max)','file','',true);pdf.accept='application/pdf,.pdf';pdf.required=!cv;
+ fr.append(ln,ld);if(!cv)fr.append(lp);
+ const b=el('button','primary wide',cv?'Enregistrer':'Ajouter le CV');const err=modalError();fr.append(b,err);d.append(fr);
+ fr.onsubmit=async ev=>{ev.preventDefault();b.disabled=true;try{
+  const data={titre:n.value.trim(),description:desc.value.trim()};
+  if(!cv){
+   const file=pdf.files[0];if(!file||file.size>3*1024*1024)throw Error('Choisis un PDF de 3 Mio maximum.');
+   const raw=new Uint8Array(await file.arrayBuffer());let ascii='';for(let i=0;i<raw.length;i+=32768)ascii+=String.fromCharCode(...raw.subarray(i,i+32768));
+   data.famille=f.value.trim();data.nom_fichier=file.name;data.pdf_base64=btoa(ascii);
+   const id=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw)),x=>x.toString(16).padStart(2,'0')).join('');
+   if(await mutate('/cvs',data,'POST','CV disponible dans la bibliothèque.')){
+    if(o&&await mutate('/offres/'+encodeURIComponent(o.id),{cv_prepare_id:id},'PATCH','CV préparé pour cette offre.'))openOffer(o.id);
+    else if(!o){q('#modal').close();tab('cv')}
+   }
+  }else if(await mutate('/cvs/'+encodeURIComponent(cv.id),data,'PATCH','Description enregistrée.'))q('#modal').close();
+ }catch(e){err.textContent=e.message}finally{b.disabled=false}};showModal();
+}
+function offerCVForm(o,sent){
+ const d=q('#detail');d.replaceChildren(el('h2','',sent?'Consigner un CV déjà envoyé':'Choisir un CV pour cette offre'));
+ const fr=el('form','form-grid');const [l,v]=pickCV('Version exacte',o.cv_prepare_id);fr.append(l);
+ const [lc,c]=field('Canal utilisé','text');const [ls,s]=field('Date d’envoi','date',new Date().toISOString().slice(0,10));const [lp,p]=field('Confirmation ou référence','textarea','',true);
+ c.required=s.required=sent;c.maxLength=100;p.maxLength=1200;
+ if(sent)fr.append(lc,ls,lp);
+ const b=el('button','primary wide','Enregistrer');fr.append(b,modalError());d.append(fr);
+ fr.onsubmit=async ev=>{ev.preventDefault();b.disabled=true;
+ const ok=sent?await mutate('/envois_cv',{offre_id:o.id,cv_id:v.value,canal:c.value.trim(),date:s.value,preuve:p.value.trim()},'POST','Envoi enregistré.')
+ :await mutate('/offres/'+encodeURIComponent(o.id),{cv_prepare_id:v.value},'PATCH','CV préparé.');
+ if(ok)openOffer(o.id);else b.disabled=false};showModal();
+}
+function tab(name){state.tab=name;q('#offres-tab').setAttribute('aria-pressed',String(name==='offers'));q('#cv-tab').setAttribute('aria-pressed',String(name==='cv'));q('#cv-library').hidden=name!=='cv';q('#history-tab').setAttribute('aria-pressed',String(name==='history'));q('#offers-view').hidden=name!=='offers';q('#history').hidden=name!=='history'}
+q('#offres-tab').onclick=()=>tab('offers');q('#cv-tab').onclick=()=>tab('cv');q('#history-tab').onclick=()=>tab('history');q('#reload').onclick=()=>load();q('#search').oninput=renderOffers;q('#filter').onchange=renderOffers;q('#new').onclick=()=>state.d&&editOffer();q('#close').onclick=()=>q('#modal').close();q('#modal').onclose=()=>{state.open=null};
 q('#import').onclick=()=>q('#file').click();q('#file').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f||!state.d)return;
  if(f.size>5*1024*1024){notice('Fichier trop volumineux (5 Mio max).');return}
  try{const d=JSON.parse(await f.text());if(!Array.isArray(d.offres))throw Error('Le fichier doit contenir la liste « offres ».');
