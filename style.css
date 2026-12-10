@@ -41,3 +41,8 @@
 .ai-profile .subtle{margin-top:5px}
 .ai-buttons{display:flex;gap:9px;flex-wrap:wrap}
 #ai-status{min-height:1.25em}
+
+.offer-badges{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}
+.badge.priority-p1{color:#14532d;background:#dcfce7}
+.badge.priority-p2{color:#78350f;background:#fef3c7}
+.badge.priority-score{color:#26364b;background:#e8eef6;font-variant-numeric:tabular-nums}

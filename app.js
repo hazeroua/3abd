@@ -9,6 +9,16 @@ const options=[['non_deposee','Non déposée'],['a_preparer','À préparer'],['b
 const state={d:null,etag:null,tab:'offers',open:null,busy:false};
 function group(o){const s=String(o.statut_candidature||'');if(/entretien|refus|reponse|offre_recue/.test(s))return 'suivi';if(/envoy|depot_confirme|soumise/.test(s)&&!/non_|bloqu/.test(s))return 'envoyee';if(/brouillon|valid|prépar|prepar|bloqu/.test(s))return 'brouillon';return 'piste'}
 function badge(o){return el('span','badge '+group(o),human(o.statut_candidature)||'Piste')}
+const priorityLabels={P1:'À préparer d’abord',P2:'À creuser'};
+const priorityOf=o=>o.priorite==='P1'||o.priorite==='P2'?o.priorite:null;
+const scoreOf=o=>Number.isInteger(o.note_sur_10)&&o.note_sur_10>=0&&o.note_sur_10<=10?o.note_sur_10:null;
+const priorityRank=o=>priorityOf(o)==='P1'?0:priorityOf(o)==='P2'?1:2;
+function offerBadges(o){
+ const row=el('div','offer-badges'),p=priorityOf(o),score=scoreOf(o);
+ if(p)row.append(el('span','badge priority-'+p.toLowerCase(),p+' · '+priorityLabels[p]));
+ if(score!==null)row.append(el('span','badge priority-score',score+'/10'));
+ row.append(badge(o));return row;
+}
 function notice(s){const n=q('#notice');n.textContent=s;n.hidden=!s}
 async function request(path='/tracker',body,method='GET'){
  const r=await fetch('/ui'+path,{method,headers:body?{'Content-Type':'application/json','If-Match':state.etag}:undefined,body:body?JSON.stringify(body):undefined,cache:'no-store'});
@@ -27,12 +37,12 @@ function render(){
 }
 function renderOffers(){
  if(!state.d)return;const node=q('#offers');node.replaceChildren();
- const term=q('#search').value.toLocaleLowerCase().trim(),stat=q('#filter').value;
- const found=state.d.offres.filter(o=>(!stat||group(o)===stat)&&(!term||[o.entreprise,o.poste,o.lieu,o.pertinence].join(' ').toLocaleLowerCase().includes(term)));
+ const term=q('#search').value.toLocaleLowerCase().trim(),stat=q('#filter').value,prio=q('#priority-filter').value;
+ const found=state.d.offres.filter(o=>(!stat||group(o)===stat)&&(!prio||(priorityOf(o)||'none')===prio)&&(!term||[o.entreprise,o.poste,o.lieu,o.pertinence].join(' ').toLocaleLowerCase().includes(term)));
  const order={'envoyee':0,'suivi':1,'brouillon':2,'piste':3};
- found.sort((a,b)=>order[group(a)]-order[group(b)]||String(b.date_depot||b.derniere_verification||b.date_reperage||'').localeCompare(String(a.date_depot||a.derniere_verification||a.date_reperage||'')));
+ found.sort((a,b)=>priorityRank(a)-priorityRank(b)||((scoreOf(b)??-1)-(scoreOf(a)??-1))||order[group(a)]-order[group(b)]||String(b.date_depot||b.derniere_verification||b.date_reperage||'').localeCompare(String(a.date_depot||a.derniere_verification||a.date_reperage||'')));
  if(!found.length){node.append(el('div','empty',state.d.offres.length?'Aucune offre ne correspond à ces filtres.':'Pas encore d’offre. Importe le JSON existant ou ajoute une première offre.'));return}
- for(const o of found){const c=el('article','card');c.append(badge(o),el('h2','',o.entreprise||'Entreprise non renseignée'),el('h3','',o.poste||'Poste non renseigné'));
+ for(const o of found){const c=el('article','card');c.append(offerBadges(o),el('h2','',o.entreprise||'Entreprise non renseignée'),el('h3','',o.poste||'Poste non renseigné'));
  const m=[o.lieu,o.contrat,human(o.type_employeur)].filter(Boolean).join(' · ');if(m)c.append(el('p','meta',m));
  const sent=arr(state.d.envois_cv).filter(x=>x.offre_id===o.id);
  if(sent.length)c.append(el('p','meta',sent.length+' '+(sent.length===1?'CV envoyé':'envois de CV')));
@@ -60,7 +70,7 @@ function renderHistory(){const n=q('#history');n.replaceChildren(el('h2','','His
 function section(n,title){const s=el('section');s.append(el('h3','',title));n.append(s);return s}
 function detailBlock(title,text){const d=el('details');d.append(el('summary','',title),el('pre','',text));return d}
 function openOffer(id){
- const o=state.d.offres.find(o=>o.id===id);if(!o)return;state.open=id;const d=q('#detail');d.replaceChildren(badge(o),el('h2','',o.entreprise),el('p','',o.poste));
+ const o=state.d.offres.find(o=>o.id===id);if(!o)return;state.open=id;const d=q('#detail');d.replaceChildren(offerBadges(o),el('h2','',o.entreprise),el('p','',o.poste));
  offerTasks(d,o);
  offerBrief(d,o);
  const reason=section(d,'Pourquoi cette offre');reason.append(el('p','',o.pertinence||'Pas encore de résumé.'));
@@ -115,7 +125,7 @@ function editBrief(o){
 }
 function showModal(){if(!q('#modal').open)q('#modal').showModal();q('#modal').scrollTop=0}
 function field(name,type,value='',wide=false){
- const l=el('label',wide?'wide':'',name);const control=el(type==='textarea'?'textarea':type==='select'?'select':'input');if(type!=='textarea'&&type!=='select')control.type=type;if(type!=='select')control.value=value||'';l.append(control);return [l,control];
+ const l=el('label',wide?'wide':'',name);const control=el(type==='textarea'?'textarea':type==='select'?'select':'input');if(type!=='textarea'&&type!=='select')control.type=type;if(type!=='select')control.value=value??'';l.append(control);return [l,control];
 }
 function editOffer(o=null){
  const d=q('#detail');d.replaceChildren(el('h2','',o?'Modifier l’offre':'Nouvelle offre'));
@@ -124,8 +134,17 @@ function editOffer(o=null){
  const inputs={};
  for(const [key,name,type] of specs){const original=key==='url'?arr(o?.liens).find(x=>x.type==='annonce')?.url:o?.[key];const [l,v]=field(name,type,original,type==='textarea'||type==='url');fr.append(l);inputs[key]=v;if(key==='entreprise'||key==='poste')v.required=true;
  if(type==='select'){const vals=original&&!options.some(x=>x[0]===original)?[...options,[original,human(original)]]:options;for(const [k,t] of vals){const op=el('option','',t);op.value=k;v.append(op)}v.value=original||'non_deposee'}}
+ const [lp,priorite]=field('Priorité','select');
+ for(const [key,text] of [['','Non classée'],...Object.entries(priorityLabels).map(([k,v])=>[k,k+' · '+v])]){
+  const option=el('option','',text);option.value=key;priorite.append(option)
+ }
+ priorite.value=(o&&priorityOf(o))||'';
+ const [ln,note]=field('Note sur 10','number',o?scoreOf(o):null);
+ note.min='0';note.max='10';note.step='1';
+ fr.append(lp,ln);
  const save=el('button','primary wide','Enregistrer');const error=el('p','wide');error.id='modal-error';error.setAttribute('role','alert');fr.append(save,error);d.append(fr);
  fr.onsubmit=async ev=>{ev.preventDefault();save.disabled=true;const data=Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.value.trim()]));const url=data.url;delete data.url;
+ data.priorite=priorite.value||null;data.note_sur_10=note.value===''?null:note.valueAsNumber;
  data.liens=[...arr(o?.liens).filter(x=>x.type!=='annonce'),...(url?[{type:'annonce',url}]:[])];
  if(!o)data.date_reperage=new Date().toISOString().slice(0,10);
  if(await mutate(o?'/offres/'+encodeURIComponent(o.id):'/offres',data,o?'PATCH':'POST','Offre enregistrée.')){q('#modal').close()}else save.disabled=false};showModal();
@@ -235,7 +254,7 @@ function tab(name){
  }
  if(name==='ai'){if(!ai.dirty)loadAi();q('#ai-title').focus()}
 }
-q('#offres-tab').onclick=()=>tab('offers');q('#cv-tab').onclick=()=>tab('cv');q('#history-tab').onclick=()=>tab('history');q('#reload').onclick=()=>load();q('#search').oninput=renderOffers;q('#filter').onchange=renderOffers;q('#new').onclick=()=>state.d&&editOffer();q('#close').onclick=()=>q('#modal').close();q('#modal').onclose=()=>{state.open=null};
+q('#offres-tab').onclick=()=>tab('offers');q('#cv-tab').onclick=()=>tab('cv');q('#history-tab').onclick=()=>tab('history');q('#reload').onclick=()=>load();q('#search').oninput=renderOffers;q('#filter').onchange=renderOffers;q('#priority-filter').onchange=renderOffers;q('#new').onclick=()=>state.d&&editOffer();q('#close').onclick=()=>q('#modal').close();q('#modal').onclose=()=>{state.open=null};
 q('#import').onclick=()=>q('#file').click();q('#file').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f||!state.d)return;
  if(f.size>5*1024*1024){notice('Fichier trop volumineux (5 Mio max).');return}
  try{const d=JSON.parse(await f.text());if(!Array.isArray(d.offres))throw Error('Le fichier doit contenir la liste « offres ».');

@@ -19,6 +19,24 @@ class TrackerTest(unittest.TestCase):
   result=[]
   body=b''.join(self.app(env,lambda status,heads:result.extend([status,dict(heads)])))
   return int(result[0].split()[0]),result[1],json.loads(body) if result[1]['Content-Type']=='application/json' else body
+ def test_offer_priority_sync_and_validation(self):
+  api='/api/v1/offres/ex'; ui='/ui/offres/ex'
+  self.assertIn(b'priority-filter',self.req('/',auth=self.basic)[2])
+  self.assertEqual(self.req('/api/v1/tracker','PUT',self.bearer,self.fixture,'"0"')[0],200)
+  code,h,b=self.req(api,'PATCH',self.bearer,{'priorite':'P1','note_sur_10':8},'"1"')
+  self.assertEqual(code,200)
+  self.assertEqual(self.req(ui,auth=self.basic)[2]['note_sur_10'],8)
+  for invalid in [True,'7',7.0,-1,11,[]]:
+   self.assertEqual(self.req(api,'PATCH',self.bearer,{'note_sur_10':invalid},h['ETag'])[0],400)
+  self.assertEqual(self.req(api,'PATCH',self.bearer,{'priorite':'P3'},h['ETag'])[0],400)
+  code,h,b=self.req(ui,'PATCH',self.basic,{'priorite':'P2','note_sur_10':0},h['ETag'])
+  self.assertEqual(code,200)
+  code,h,b=self.req(api,'PATCH',self.bearer,{'pertinence':'Exemple'},h['ETag'])
+  self.assertEqual((code,b['offres'][0]['priorite'],b['offres'][0]['note_sur_10']),(200,'P2',0))
+  code,h,b=self.req(ui,'PATCH',self.basic,{'priorite':None,'note_sur_10':None},h['ETag'])
+  self.assertEqual((code,b['offres'][0]['priorite'],b['offres'][0]['note_sur_10']),(200,None,None))
+  self.app=make_app(self.db,P,T)
+  self.assertEqual(self.req(api,auth=self.bearer)[2]['entreprise'],'Exemple')
  def test_ai_profile_sync_privacy_and_conflicts(self):
   api='/api/v1/ai-profile'; ui='/ui/ai-profile'
   content={'profil':'Ingénieur Java', 'style':'Direct, sans plan imposé', 'retours':'Exemple <script> littéral'}

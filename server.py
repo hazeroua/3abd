@@ -17,6 +17,14 @@ TASK_ID=re.compile(r'[A-Za-z0-9._-]{1,140}')
 def now(): return datetime.now(timezone.utc).isoformat(timespec='seconds')
 def jsontext(d): return json.dumps(d,ensure_ascii=False,allow_nan=False)
 def initial(): return dict(schema_version='1.0',mis_a_jour_le=None,_historique_app=[],cvs=[],envois_cv=[],**{k:[] for k in KEYS})
+def check_priority(offer):
+    p=offer.get('priorite')
+    if p is not None and p not in ('P1','P2'):
+        raise Problem('400 Bad Request','Priorité attendue : P1, P2 ou null.')
+    score=offer.get('note_sur_10')
+    if score is not None and (type(score) is not int or not 0<=score<=10):
+        raise Problem('400 Bad Request','La note doit être un entier de 0 à 10 ou null.')
+
 def checked(d):
     if not isinstance(d,dict) or not isinstance(d.get('offres'),list):
         raise ValueError('Le JSON doit contenir une liste « offres ».')
@@ -27,6 +35,7 @@ def checked(d):
         for row in items:
             if not isinstance(row,dict) or not isinstance(row.get('id'),str) or not row['id'] or row['id'] in ids:
                 raise ValueError(f'Identifiant absent ou en double dans « {key} ».')
+            if key=='offres':check_priority(row)
             ids.add(row['id'])
     return d
 
@@ -322,6 +331,7 @@ def make_app(db,password,token,user='owner'):
                         preuve=preuve,entreprise=offer.get('entreprise'),poste=offer.get('poste'),auteur=actor))
                     action=f"CV envoyé : {cv['titre']} (V{cv['version']})"
                 elif key in KEYS and (method,ident is None) in [('POST',True),('PATCH',False)]:
+                    if key=='offres':check_priority(payload)
                     bucket=d[key]; item=ident or payload.get('id') or secrets.token_hex(8)
                     if not isinstance(item,str) or not re.fullmatch(r'[A-Za-z0-9._-]{1,140}',item):raise ValueError('Identifiant invalide.')
                     index=next((i for i,x in enumerate(bucket) if x['id']==item),None)

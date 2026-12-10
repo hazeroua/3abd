@@ -77,3 +77,6 @@ côté serveur, et affichés dans le fuseau local du navigateur.
 - Le tableau de bord propose un contexte réutilisable : faits professionnels, préférences de rédaction, et retours ponctuels. La copie inclut seulement les deux premiers champs.
 - `GET /api/v1/ai-profile` lit le profil privé et renvoie son ETag. `PUT /api/v1/ai-profile` enregistre l’objet complet (chaînes `profil`, `style`, `retours`) avec `If-Match` et le jeton API. Relire avant de reprendre une modification après un 409. Ne pas enregistrer d’identifiants de connexion.
 - Stocké séparément dans SQLite : le contenu n’est ni dans Git ni dans l’export des candidatures. Les limites sont respectivement de 8 000, 8 000 et 16 000 caractères.
+
+### Priorités de candidature
+Les offres acceptent les champs facultatifs `priorite` (`"P1"`, `"P2"` ou `null`) et `note_sur_10` (entier de 0 à 10 ou `null`). Utilise les routes habituelles de création ou modification d’offres, avec ETag. Une modification partielle sans ces champs ne les efface pas. Dans l’interface, les cartes et dossiers affichent les badges ; la liste permet de filtrer par priorité. Les champs sont modifiables depuis « Modifier l’offre ».
