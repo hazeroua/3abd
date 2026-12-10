@@ -19,6 +19,31 @@ class TrackerTest(unittest.TestCase):
   result=[]
   body=b''.join(self.app(env,lambda status,heads:result.extend([status,dict(heads)])))
   return int(result[0].split()[0]),result[1],json.loads(body) if result[1]['Content-Type']=='application/json' else body
+ def test_ai_profile_sync_privacy_and_conflicts(self):
+  api='/api/v1/ai-profile'; ui='/ui/ai-profile'
+  content={'profil':'Ingénieur Java', 'style':'Direct, sans plan imposé', 'retours':'Exemple <script> littéral'}
+  self.assertEqual(self.req(api)[0],401)
+  self.assertEqual(self.req(api,auth=self.basic)[0],401)
+  self.assertEqual(self.req(ui,auth=self.bearer)[0],401)
+  self.assertIn(b'Profil IA',self.req('/',auth=self.basic)[2])
+  code,headers,initial=self.req(api,auth=self.bearer)
+  self.assertEqual((code,headers['Cache-Control'],initial['profil']),(200,'no-store',''))
+  etag=headers['ETag']
+  self.assertEqual(self.req(ui,'PUT',self.basic,content,etag,origin='https://foreign.example')[0],403)
+  self.assertEqual(self.req(ui,'PUT',self.basic,{**content,'style':False},etag)[0],400)
+  self.assertEqual(self.req(ui,'PUT',self.basic,{**content,'style':'x'*8001},etag)[0],400)
+  self.assertEqual(self.req(ui,'PUT',self.basic,content)[0],409)
+  code,headers,updated=self.req(api,'PUT',self.bearer,content,etag)
+  self.assertEqual((code,updated['style'],updated['updated_by']),(200,content['style'],'dot'))
+  self.assertEqual(self.req(ui,'PUT',self.basic,content,etag)[0],409)
+  edited=content | {'retours':'Ne pas raconter tous les projets.'}
+  code,_,data=self.req(ui,'PUT',self.basic,edited,headers['ETag'])
+  self.assertEqual((code,data['updated_by']),(200,'owner'))
+  self.assertNotIn('Profil IA',self.req('/api/v1/tracker',auth=self.bearer)[2])
+  self.assertNotIn(content['profil'],json.dumps(self.req('/api/v1/tracker',auth=self.bearer)[2],ensure_ascii=False))
+  self.assertEqual(self.req('/ui/tracker','PUT',self.basic,self.fixture,'"0"')[0],200)
+  self.app=make_app(self.db,P,T)
+  self.assertEqual(self.req(api,auth=self.bearer)[2]['retours'],edited['retours'])
  def test_sync_and_persistence(self):
   self.assertEqual(self.req('/healthz')[0],200)
   self.assertEqual(self.req('/api/v1/tracker')[0],401)

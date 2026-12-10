@@ -17,10 +17,31 @@
 </section>
 </div>
 <section id="stats" class="stats" aria-label="Résumé"></section>
-<div class="nav" role="group" aria-label="Vues"><button id="offres-tab" aria-pressed="true">Offres</button><button id="cv-tab" aria-pressed="false">Bibliothèque de CV</button><button id="history-tab" aria-pressed="false">Historique des actions</button><button id="reload" class="refresh">Actualiser</button></div>
+<div class="nav" role="group" aria-label="Vues"><button id="offres-tab" aria-pressed="true">Offres</button><button id="cv-tab" aria-pressed="false">Bibliothèque de CV</button><button id="history-tab" aria-pressed="false">Historique des actions</button><button id="ai-tab" aria-pressed="false" aria-controls="ai-profile">Profil IA</button><button id="reload" class="refresh">Actualiser</button></div>
 <section id="offers-view"><div class="filters"><label><span>Rechercher</span><input id="search" type="search" placeholder="Entreprise ou poste"></label><label><span>Statut</span><select id="filter"><option value="">Tous les statuts</option><option value="envoyee">Envoyées</option><option value="brouillon">En préparation</option><option value="suivi">En cours de suivi</option><option value="piste">Pistes</option></select></label><button id="new" class="primary">Nouvelle offre</button></div>
 <div id="offers" class="offers" aria-live="polite"></div></section>
 <section id="cv-library" hidden></section><section id="history" hidden></section>
+<section id="ai-profile" class="card ai-profile" hidden aria-labelledby="ai-title">
+<div class="ai-heading">
+<div><p class="eyebrow">CONTEXTE PRIVÉ</p><h2 id="ai-title" tabindex="-1">Profil IA</h2>
+<p>Ce qu’une autre IA doit savoir pour écrire avec toi. Pas de lettre type, ni de plan imposé.</p></div>
+<span id="ai-meta" class="subtle"></span>
+</div>
+<form id="ai-form">
+<fieldset id="ai-fields" disabled>
+<label for="ai-profil">Mon profil</label><p class="subtle" id="ai-profil-help">Parcours, compétences et cible. Des faits que l’IA peut choisir selon l’offre.</p>
+<textarea id="ai-profil" maxlength="8000" rows="8" aria-describedby="ai-profil-help"></textarea>
+<label for="ai-style">Ma façon d’écrire</label><p class="subtle" id="ai-style-help">Tes préférences de ton, ce que tu veux garder et ce que tu veux éviter.</p>
+<textarea id="ai-style" maxlength="8000" rows="8" aria-describedby="ai-style-help"></textarea>
+<label for="ai-retours">Retours sur les lettres</label><p class="subtle" id="ai-retours-help">Notes par lettre ou exemples précis. À garder ici ou à transformer en préférence générale quand c’est utile.</p>
+<textarea id="ai-retours" maxlength="16000" rows="5" aria-describedby="ai-retours-help"></textarea>
+<div class="ai-buttons"><button type="submit" class="primary" id="ai-save">Enregistrer</button><button type="button" id="ai-copy">Copier le contexte pour une IA</button></div>
+</fieldset>
+<p class="subtle">La copie contient le profil et le style, sans les notes par lettre. Elle n’est envoyée à aucun service par 3abd.</p>
+<p id="ai-status" role="status" aria-live="polite"></p>
+<button type="button" id="ai-reload" class="quiet" hidden>Recharger la version enregistrée</button>
+</form>
+</section>
 </main>
 <dialog id="modal"><div class="modal-top"><strong>Dossier de candidature</strong><button id="close" type="button" class="quiet" aria-label="Fermer">Fermer</button></div><div id="detail"></div></dialog>
 </body></html>

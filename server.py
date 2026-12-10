@@ -55,6 +55,7 @@ def make_app(db,password,token,user='owner'):
         cx.execute('CREATE TABLE IF NOT EXISTS cv_pdf (sha TEXT PRIMARY KEY, data BLOB NOT NULL)')
         cx.execute('CREATE TABLE IF NOT EXISTS dot_status (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL)')
         cx.execute('CREATE TABLE IF NOT EXISTS dot_tasks (id TEXT PRIMARY KEY, body TEXT NOT NULL)')
+        cx.execute('CREATE TABLE IF NOT EXISTS ai_profile (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL, rev INTEGER NOT NULL)')
         cx.execute('INSERT OR IGNORE INTO state VALUES (1,?,0)',(jsontext(initial()),))
     basic='Basic '+base64.b64encode(f'{user}:{password}'.encode()).decode()
     bearer='Bearer '+token
@@ -94,6 +95,38 @@ def make_app(db,password,token,user='owner'):
                 raise Problem('404 Not Found','Page introuvable.')
             route=path.removeprefix('/api/v1') if public_api else path.removeprefix('/ui')
             parts=route.strip('/').split('/')
+            # Keep the private profile out of application exports, imports and public code.
+            if route == '/ai-profile':
+                fields={'profil':8000,'style':8000,'retours':16000}
+                if method=='GET':
+                    with connect() as cx:
+                        row=cx.execute('SELECT body,rev FROM ai_profile WHERE id=1').fetchone()
+                    body,rev=row if row else (jsontext(dict.fromkeys(fields,'') | {'updated_at':None,'updated_by':None}),0)
+                    return out('200 OK',json.loads(body),extras=[('ETag',f'"{rev}"')])
+                if method!='PUT':raise Problem('405 Method Not Allowed','Méthode non autorisée.')
+                if ui:
+                    origin=os.getenv('TRACKER_ORIGIN','').rstrip('/') or e.get('wsgi.url_scheme','http')+'://'+e.get('HTTP_HOST','')
+                    if e.get('HTTP_ORIGIN')!=origin:raise Problem('403 Forbidden','Origine non autorisée.')
+                if e.get('CONTENT_TYPE','').split(';')[0].strip().lower()!='application/json':
+                    raise Problem('415 Unsupported Media Type','application/json requis.')
+                size=int(e.get('CONTENT_LENGTH') or '0')
+                if not 1<=size<=200000:raise Problem('413 Content Too Large','Requête trop volumineuse ou vide.')
+                data=json.loads(e['wsgi.input'].read(size))
+                if not isinstance(data,dict) or set(data)!=set(fields):
+                    raise Problem('400 Bad Request','Le profil, le style et les retours sont attendus.')
+                if any(not isinstance(data[k],str) or len(data[k])>limit for k,limit in fields.items()):
+                    raise Problem('400 Bad Request','Un champ dépasse sa limite ou ne contient pas du texte.')
+                supplied=e.get('HTTP_IF_MATCH')
+                saved=data | {'updated_at':now(),'updated_by':actor}
+                with connect() as cx:
+                    cx.execute('BEGIN IMMEDIATE')
+                    row=cx.execute('SELECT rev FROM ai_profile WHERE id=1').fetchone()
+                    rev=row[0] if row else 0
+                    if supplied!=f'"{rev}"':
+                        raise Problem('409 Conflict','Le profil a changé. Copie tes modifications avant de recharger.')
+                    cx.execute('INSERT INTO ai_profile VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body,rev=excluded.rev',
+                               (jsontext(saved),rev+1))
+                return out('200 OK',saved,extras=[('ETag',f'"{rev+1}"')])
             # This lightweight feed does not change the tracker revision or its drafts.
             if parts[0] in ('dot-status','dot-tasks'):
                 is_status=parts[0]=='dot-status'

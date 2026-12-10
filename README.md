@@ -72,3 +72,8 @@ Avec le jeton API :
 
 Ces routes ne nécessitent pas `If-Match`. Les horaires sont normalisés en UTC
 côté serveur, et affichés dans le fuseau local du navigateur.
+
+### Profil IA
+- Le tableau de bord propose un contexte réutilisable : faits professionnels, préférences de rédaction, et retours ponctuels. La copie inclut seulement les deux premiers champs.
+- `GET /api/v1/ai-profile` lit le profil privé et renvoie son ETag. `PUT /api/v1/ai-profile` enregistre l’objet complet (chaînes `profil`, `style`, `retours`) avec `If-Match` et le jeton API. Relire avant de reprendre une modification après un 409. Ne pas enregistrer d’identifiants de connexion.
+- Stocké séparément dans SQLite : le contenu n’est ni dans Git ni dans l’export des candidatures. Les limites sont respectivement de 8 000, 8 000 et 16 000 caractères.

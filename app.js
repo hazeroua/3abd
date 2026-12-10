@@ -226,7 +226,15 @@ function offerCVForm(o,sent){
  :await mutate('/offres/'+encodeURIComponent(o.id),{cv_prepare_id:v.value},'PATCH','CV préparé.');
  if(ok)openOffer(o.id);else b.disabled=false};showModal();
 }
-function tab(name){state.tab=name;q('#offres-tab').setAttribute('aria-pressed',String(name==='offers'));q('#cv-tab').setAttribute('aria-pressed',String(name==='cv'));q('#cv-library').hidden=name!=='cv';q('#history-tab').setAttribute('aria-pressed',String(name==='history'));q('#offers-view').hidden=name!=='offers';q('#history').hidden=name!=='history'}
+function tab(name){
+ const views={offers:['#offres-tab','#offers-view'],cv:['#cv-tab','#cv-library'],
+  history:['#history-tab','#history'],ai:['#ai-tab','#ai-profile']};
+ state.tab=name;
+ for(const [key,[button,section]] of Object.entries(views)){
+  q(button).setAttribute('aria-pressed',String(key===name));q(section).hidden=key!==name;
+ }
+ if(name==='ai'){if(!ai.dirty)loadAi();q('#ai-title').focus()}
+}
 q('#offres-tab').onclick=()=>tab('offers');q('#cv-tab').onclick=()=>tab('cv');q('#history-tab').onclick=()=>tab('history');q('#reload').onclick=()=>load();q('#search').oninput=renderOffers;q('#filter').onchange=renderOffers;q('#new').onclick=()=>state.d&&editOffer();q('#close').onclick=()=>q('#modal').close();q('#modal').onclose=()=>{state.open=null};
 q('#import').onclick=()=>q('#file').click();q('#file').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f||!state.d)return;
  if(f.size>5*1024*1024){notice('Fichier trop volumineux (5 Mio max).');return}
@@ -352,6 +360,46 @@ async function refreshDot(){
   }
  }finally{feedBusy=false}
 }
+const ai={etag:null,dirty:false,busy:false};
+const aiKeys=['profil','style','retours'];
+const aiValues=()=>Object.fromEntries(aiKeys.map(k=>[k,q('#ai-'+k).value]));
+const aiStatus=(text)=>{q('#ai-status').textContent=text};
+function aiReady(ready){q('#ai-fields').disabled=!ready}
+function showAi(data,etag){
+ for(const k of aiKeys)q('#ai-'+k).value=data[k];
+ ai.etag=etag;ai.dirty=false;
+ q('#ai-meta').textContent=data.updated_at?'Enregistré le '+fmt(data.updated_at)+' · '+(data.updated_by==='dot'?'Dot':'toi'):'Pas encore enregistré';
+ q('#ai-reload').hidden=true;
+}
+async function loadAi(){
+ if(ai.busy)return;ai.busy=true;aiReady(false);aiStatus('Chargement…');
+ try{
+  const r=await fetch('/ui/ai-profile',{cache:'no-store'});
+  if(!r.ok)throw Error('Profil indisponible.');
+  showAi(await r.json(),r.headers.get('etag'));aiStatus('');
+ }catch(e){aiStatus(e.message);q('#ai-reload').hidden=false}
+ finally{ai.busy=false;aiReady(!!ai.etag)}
+}
+q('#ai-tab').onclick=()=>tab('ai');
+q('#ai-form').oninput=()=>{ai.dirty=true;aiStatus('Modifications non enregistrées.')};
+q('#ai-reload').onclick=()=>{if(!ai.dirty||confirm('Recharger et abandonner les modifications non enregistrées ?'))loadAi()};
+q('#ai-form').onsubmit=async e=>{
+ e.preventDefault();if(!ai.etag||ai.busy)return;
+ const draft=aiValues();ai.busy=true;aiReady(false);aiStatus('Enregistrement…');
+ try{
+  const r=await fetch('/ui/ai-profile',{method:'PUT',cache:'no-store',
+   headers:{'Content-Type':'application/json','If-Match':ai.etag},body:JSON.stringify(draft)});
+  const data=await r.json();if(!r.ok){if(r.status===409)q('#ai-reload').hidden=false;throw Error(data.error||'Enregistrement impossible.')}
+  showAi(data,r.headers.get('etag'));aiStatus('Profil enregistré.');
+ }catch(e){aiStatus(e.message)}finally{ai.busy=false;aiReady(true)}
+};
+q('#ai-copy').onclick=async()=>{
+ const {profil,style}=aiValues();
+ const copy=['Contexte pour aider à préparer mes candidatures. Adapte le texte à l’offre et au canal, sans plan de lettre imposé.',
+  'Mon profil\n'+profil.trim(),'Ma façon d’écrire\n'+style.trim()].join('\n\n');
+ try{await navigator.clipboard.writeText(copy);aiStatus(ai.dirty?'Contexte copié avec tes modifications non enregistrées.':'Contexte copié.')}
+ catch{aiStatus('La copie automatique est indisponible. Tu peux sélectionner le profil et le style manuellement.')}
+};
 q('#reload').addEventListener('click',refreshDot);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshDot()});
 load().then(refreshDot);

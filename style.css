@@ -31,3 +31,13 @@
 .dossier-completed:not([hidden]){margin-top:.6rem;font-size:.88rem}
 .dot-task-buttons{display:flex;flex-direction:column;align-items:stretch;gap:.22rem}
 .dot-task-copy>small{display:block;font-size:.75rem;margin:.2rem 0}
+
+.ai-profile{display:block;max-width:880px;margin:0 auto 2rem;padding:clamp(16px,4vw,32px)}
+.ai-profile[hidden]{display:none}
+.ai-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.ai-profile fieldset{border:0;margin:12px 0;padding:0;min-width:0}
+.ai-profile label{display:block;font-weight:650;margin-top:16px}
+.ai-profile textarea{display:block;width:100%;margin:7px 0 16px;resize:vertical;min-height:100px;line-height:1.55}
+.ai-profile .subtle{margin-top:5px}
+.ai-buttons{display:flex;gap:9px;flex-wrap:wrap}
+#ai-status{min-height:1.25em}
